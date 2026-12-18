@@ -12,12 +12,13 @@ local Config = {
     ESP = true,
     Highlight3D = true,
     Aimbot = true,
-    AutoPull = true,      -- Puxa automaticamente quem entrar no FOV
+    AutoPull = true,          -- Puxa automaticamente quem entrar no FOV
     FOVCircle = true,
-    TeamCheck = false,    -- Desligado por padrão (FPS costuma ter time neutro/todos iguais)
+    TeamCheck = false,        -- Desligado por padrão (FPS costuma ter time neutro/todos iguais)
+    PrioritizeDistance = true,-- true: mais perto em 3D dentro do FOV | false: mais perto do centro
     FOVRadius = 160,
-    Aggressive = true,    -- Puxada agressiva (trava direto)
-    TargetPart = "Head",  -- Head, Torso, LeftArm, RightArm, LeftLeg, RightLeg, Nearest
+    Aggressive = true,        -- Puxada agressiva (trava direto)
+    TargetPart = "Head",      -- Head, Torso, LeftArm, RightArm, LeftLeg, RightLeg, Nearest
     Keybind = Enum.KeyCode.LeftAlt
 }
 
@@ -163,7 +164,6 @@ PartLabel.ZIndex = 21
 PartLabel.Parent = MainFrame
 
 local PartsList = {"Head", "Torso", "LeftArm", "RightArm", "LeftLeg", "RightLeg", "Nearest"}
-local PartIndex = 1
 
 local function CreatePartBtn(partName, x, y, w)
     local b = Instance.new("TextButton")
@@ -461,7 +461,7 @@ local function UpdateESP()
                 h.Name = "PasseioESP"
                 h.FillTransparency = 1
                 h.OutlineColor = Color3.fromRGB(255, 60, 60)
-                h.OutlineSize = 2
+                h.OutlineTransparency = 0
                 h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
                 h.Parent = char
                 esp.Highlight = h
@@ -476,29 +476,41 @@ local function UpdateESP()
 end
 
 -- ==========================================
--- 7. FUNÇÃO DE ALVO NO FOV
+-- 7. FUNÇÃO DE ALVO NO FOV (PRIORIZA MAIS PERTO EM 3D)
 -- ==========================================
 local function GetClosestPlayerInFOV()
     local closestPlayer = nil
     local closestPart = nil
-    local shortestDist = Config.FOVRadius
+    local bestScore = math.huge
     local centerScreen = Camera.ViewportSize / 2
+    local camPos = Camera.CFrame.Position
 
     for _, player in ipairs(Players:GetPlayers()) do
         if player ~= LocalPlayer and player.Character and not IsSameTeam(player) then
             local char = player.Character
             local hum = char:FindFirstChildOfClass("Humanoid")
+            local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso") or char:FindFirstChild("UpperTorso")
 
-            if hum and hum.Health > 0 then
+            if hum and hum.Health > 0 and root then
                 local part = GetTargetPart(char, Config.TargetPart)
                 if part then
                     local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
                     if onScreen and screenPos.Z > 0 then
                         local distFromCenter = (Vector2.new(screenPos.X, screenPos.Y) - centerScreen).Magnitude
-                        if distFromCenter < shortestDist then
-                            shortestDist = distFromCenter
-                            closestPlayer = player
-                            closestPart = part
+                        if distFromCenter <= Config.FOVRadius then
+                            local score
+                            if Config.PrioritizeDistance then
+                                local dist3D = (root.Position - camPos).Magnitude
+                                score = dist3D + (distFromCenter * 0.05)
+                            else
+                                score = distFromCenter
+                            end
+
+                            if score < bestScore then
+                                bestScore = score
+                                closestPlayer = player
+                                closestPart = part
+                            end
                         end
                     end
                 end
@@ -528,10 +540,8 @@ RunService:BindToRenderStep("PasseioAimbotAggressive", Enum.RenderPriority.Last.
         local targetCFrame = CFrame.lookAt(camPos, targetPart.Position)
 
         if Config.Aggressive then
-            -- Puxada agressiva: trava direto no alvo todo frame
             Camera.CFrame = targetCFrame
         else
-            -- Suave
             Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, 0.85)
         end
     end
