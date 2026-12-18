@@ -10,22 +10,31 @@ local Camera = Workspace.CurrentCamera
 -- Configurações
 local Config = {
     ESP = true,
+    SkeletonESP = true,
     Highlight3D = true,
     Aimbot = true,
-    AutoPull = true,          -- Puxa automaticamente quem entrar no FOV
+    FireOnly = true,          -- Só reage ao atirar
+    SnapOnShot = true,        -- true: 1 puxada no tiro e solta | false: puxa enquanto segura
+    SnapStrength = 0.55,      -- Força do puxão no tiro (0.1 a 1.0)
+    SnapCooldown = 0.12,      -- Tempo mínimo entre puxadas (segundos)
+    AutoPull = false,
     FOVCircle = true,
-    TeamCheck = false,        -- Desligado por padrão (FPS costuma ter time neutro/todos iguais)
-    PrioritizeDistance = true,-- true: mais perto em 3D dentro do FOV | false: mais perto do centro
+    TeamCheck = false,
+    PrioritizeDistance = true,
     FOVRadius = 160,
-    Aggressive = true,        -- Puxada agressiva (trava direto)
+    Aggressive = false,       -- Usado apenas se SnapOnShot = false
+    AimLerp = 0.35,
     TargetPart = "Head",      -- Head, Torso, LeftArm, RightArm, LeftLeg, RightLeg, Nearest
     Keybind = Enum.KeyCode.LeftAlt
 }
 
 local AimHolding = false
+local MobileHolding = false
+local FiringHolding = false
+local LastSnapTime = 0
 
 -- ==========================================
--- 1. SCREEN GUI (IgnoreGuiInset para alinhar com Viewport)
+-- 1. SCREEN GUI
 -- ==========================================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "PasseioPanelV2"
@@ -45,7 +54,7 @@ if not ScreenGui.Parent then
 end
 
 -- ==========================================
--- 2. FOV CIRCLE CENTRALIZADO (ScreenGui Frame)
+-- 2. FOV CIRCLE CENTRALIZADO
 -- ==========================================
 local FOVFrame = Instance.new("Frame")
 FOVFrame.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -75,7 +84,7 @@ end
 -- 3. PAINEL UI
 -- ==========================================
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 260, 0, 410)
+MainFrame.Size = UDim2.new(0, 260, 0, 496)
 MainFrame.Position = UDim2.new(0, 15, 0, 70)
 MainFrame.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
 MainFrame.BorderSizePixel = 0
@@ -91,7 +100,7 @@ MainCorner.Parent = MainFrame
 local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, 0, 0, 32)
 Title.BackgroundColor3 = Color3.fromRGB(35, 35, 48)
-Title.Text = "[FPS] PASSEIO - V2"
+Title.Text = "[FPS] PASSEIO - V2.3"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 13
@@ -116,7 +125,7 @@ end)
 
 local function CreateToggle(text, yPos, default, callback)
     local Btn = Instance.new("TextButton")
-    Btn.Size = UDim2.new(0, 230, 0, 26)
+    Btn.Size = UDim2.new(0, 230, 0, 25)
     Btn.Position = UDim2.new(0, 15, 0, yPos)
     Btn.BackgroundColor3 = default and Color3.fromRGB(55, 130, 230) or Color3.fromRGB(42, 42, 54)
     Btn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -140,20 +149,23 @@ local function CreateToggle(text, yPos, default, callback)
 end
 
 CreateToggle("ESP 2D + Nome/Dist", 38, Config.ESP, function(v) Config.ESP = v end)
-CreateToggle("Highlight 3D", 68, Config.Highlight3D, function(v) Config.Highlight3D = v end)
-CreateToggle("Aimbot", 98, Config.Aimbot, function(v) Config.Aimbot = v end)
-CreateToggle("Auto Pull (FOV)", 128, Config.AutoPull, function(v) Config.AutoPull = v end)
-CreateToggle("FOV Circle", 158, Config.FOVCircle, function(v)
+CreateToggle("ESP Skeleton", 67, Config.SkeletonESP, function(v) Config.SkeletonESP = v end)
+CreateToggle("Highlight 3D", 96, Config.Highlight3D, function(v) Config.Highlight3D = v end)
+CreateToggle("Aimbot", 125, Config.Aimbot, function(v) Config.Aimbot = v end)
+CreateToggle("Só ao Atirar", 154, Config.FireOnly, function(v) Config.FireOnly = v end)
+CreateToggle("Snap no Tiro (Solta)", 183, Config.SnapOnShot, function(v) Config.SnapOnShot = v end)
+CreateToggle("Auto Pull (FOV)", 212, Config.AutoPull, function(v) Config.AutoPull = v end)
+CreateToggle("FOV Circle", 241, Config.FOVCircle, function(v)
     Config.FOVCircle = v
     UpdateFOVVisual()
 end)
-CreateToggle("Team Check", 188, Config.TeamCheck, function(v) Config.TeamCheck = v end)
-CreateToggle("Puxada Agressiva", 218, Config.Aggressive, function(v) Config.Aggressive = v end)
+CreateToggle("Team Check", 270, Config.TeamCheck, function(v) Config.TeamCheck = v end)
+CreateToggle("Puxada Agressiva", 299, Config.Aggressive, function(v) Config.Aggressive = v end)
 
 -- Seletor de parte do corpo
 local PartLabel = Instance.new("TextLabel")
 PartLabel.Size = UDim2.new(1, -30, 0, 18)
-PartLabel.Position = UDim2.new(0, 15, 0, 250)
+PartLabel.Position = UDim2.new(0, 15, 0, 331)
 PartLabel.BackgroundTransparency = 1
 PartLabel.Text = "Parte do Aimbot: " .. Config.TargetPart
 PartLabel.TextColor3 = Color3.fromRGB(210, 210, 210)
@@ -193,20 +205,18 @@ local function CreatePartBtn(partName, x, y, w)
     end)
 end
 
--- Linha 1 de partes
-CreatePartBtn("Head", 15, 272, 70)
-CreatePartBtn("Torso", 90, 272, 70)
-CreatePartBtn("Nearest", 165, 272, 80)
--- Linha 2 de partes
-CreatePartBtn("LeftArm", 15, 300, 70)
-CreatePartBtn("RightArm", 90, 300, 70)
-CreatePartBtn("LeftLeg", 15, 328, 70)
-CreatePartBtn("RightLeg", 90, 328, 70)
+CreatePartBtn("Head", 15, 353, 70)
+CreatePartBtn("Torso", 90, 353, 70)
+CreatePartBtn("Nearest", 165, 353, 80)
+CreatePartBtn("LeftArm", 15, 381, 70)
+CreatePartBtn("RightArm", 90, 381, 70)
+CreatePartBtn("LeftLeg", 15, 409, 70)
+CreatePartBtn("RightLeg", 90, 409, 70)
 
 -- FOV + / -
 local FovLabel = Instance.new("TextLabel")
 FovLabel.Size = UDim2.new(1, -30, 0, 18)
-FovLabel.Position = UDim2.new(0, 15, 0, 358)
+FovLabel.Position = UDim2.new(0, 15, 0, 441)
 FovLabel.BackgroundTransparency = 1
 FovLabel.Text = "FOV: " .. Config.FOVRadius
 FovLabel.TextColor3 = Color3.fromRGB(210, 210, 210)
@@ -218,7 +228,7 @@ FovLabel.Parent = MainFrame
 
 local FovMinus = Instance.new("TextButton")
 FovMinus.Size = UDim2.new(0, 110, 0, 24)
-FovMinus.Position = UDim2.new(0, 15, 0, 378)
+FovMinus.Position = UDim2.new(0, 15, 0, 462)
 FovMinus.BackgroundColor3 = Color3.fromRGB(45, 45, 58)
 FovMinus.Text = "- 10"
 FovMinus.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -227,7 +237,7 @@ FovMinus.Parent = MainFrame
 
 local FovPlus = Instance.new("TextButton")
 FovPlus.Size = UDim2.new(0, 110, 0, 24)
-FovPlus.Position = UDim2.new(0, 135, 0, 378)
+FovPlus.Position = UDim2.new(0, 135, 0, 462)
 FovPlus.BackgroundColor3 = Color3.fromRGB(45, 45, 58)
 FovPlus.Text = "+ 10"
 FovPlus.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -245,15 +255,15 @@ FovPlus.MouseButton1Click:Connect(function()
     UpdateFOVVisual()
 end)
 
--- Botão Mobile AIM (liga/desliga ou segura)
+-- Botão Mobile AIM (segurar para puxar)
 local MobileAimBtn = Instance.new("TextButton")
 MobileAimBtn.Size = UDim2.new(0, 64, 0, 64)
 MobileAimBtn.Position = UDim2.new(1, -84, 0.5, -32)
 MobileAimBtn.BackgroundColor3 = Color3.fromRGB(55, 130, 230)
-MobileAimBtn.Text = "AIM"
+MobileAimBtn.Text = "HOLD"
 MobileAimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 MobileAimBtn.Font = Enum.Font.GothamBold
-MobileAimBtn.TextSize = 14
+MobileAimBtn.TextSize = 13
 MobileAimBtn.ZIndex = 30
 MobileAimBtn.Parent = ScreenGui
 
@@ -261,15 +271,36 @@ local MobileCorner = Instance.new("UICorner")
 MobileCorner.CornerRadius = UDim.new(1, 0)
 MobileCorner.Parent = MobileAimBtn
 
-MobileAimBtn.MouseButton1Click:Connect(function()
-    Config.AutoPull = not Config.AutoPull
-    MobileAimBtn.BackgroundColor3 = Config.AutoPull and Color3.fromRGB(55, 130, 230) or Color3.fromRGB(220, 60, 60)
+MobileAimBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        MobileHolding = true
+        MobileAimBtn.BackgroundColor3 = Color3.fromRGB(60, 200, 110)
+    end
+end)
+MobileAimBtn.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+        MobileHolding = false
+        MobileAimBtn.BackgroundColor3 = Color3.fromRGB(55, 130, 230)
+    end
 end)
 
 -- ==========================================
--- 4. ESP (SCREEN GUI + HIGHLIGHT 3D)
+-- 4. ESP (BOX + SKELETON + HIGHLIGHT 3D)
 -- ==========================================
 local ESPCache = {}
+
+local SKELETON_SEGMENTS = 12
+
+local function CreateLineFrame()
+    local line = Instance.new("Frame")
+    line.AnchorPoint = Vector2.new(0.5, 0.5)
+    line.BackgroundColor3 = Color3.fromRGB(80, 240, 255)
+    line.BorderSizePixel = 0
+    line.Visible = false
+    line.ZIndex = 9
+    line.Parent = ScreenGui
+    return line
+end
 
 local function CreateESP(player)
     local Box = Instance.new("Frame")
@@ -303,13 +334,86 @@ local function CreateESP(player)
     DistTag.ZIndex = 11
     DistTag.Parent = ScreenGui
 
+    local lines = {}
+    for i = 1, SKELETON_SEGMENTS do
+        lines[i] = CreateLineFrame()
+    end
+
     ESPCache[player] = {
         Box = Box,
         Stroke = BoxStroke,
         Name = NameTag,
         Dist = DistTag,
+        Lines = lines,
         Highlight = nil
     }
+end
+
+local function HideSkeleton(esp)
+    for _, line in ipairs(esp.Lines) do
+        line.Visible = false
+    end
+end
+
+local function DrawLine(line, p1, p2, color)
+    local delta = p2 - p1
+    local dist = delta.Magnitude
+    if dist < 1 then
+        line.Visible = false
+        return
+    end
+    line.Size = UDim2.fromOffset(dist, 1.8)
+    line.Position = UDim2.fromOffset((p1.X + p2.X) * 0.5, (p1.Y + p2.Y) * 0.5)
+    line.Rotation = math.deg(math.atan2(delta.Y, delta.X))
+    line.BackgroundColor3 = color
+    line.Visible = true
+end
+
+local function UpdateSkeleton(char, esp, color)
+    local head = char:FindFirstChild("Head")
+    local upperTorso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+    local lowerTorso = char:FindFirstChild("LowerTorso") or upperTorso
+
+    local lShoulder = char:FindFirstChild("LeftUpperArm") or char:FindFirstChild("Left Arm")
+    local lHand = char:FindFirstChild("LeftLowerArm") or lShoulder
+    local rShoulder = char:FindFirstChild("RightUpperArm") or char:FindFirstChild("Right Arm")
+    local rHand = char:FindFirstChild("RightLowerArm") or rShoulder
+
+    local lHip = char:FindFirstChild("LeftUpperLeg") or char:FindFirstChild("Left Leg")
+    local lFoot = char:FindFirstChild("LeftLowerLeg") or lHip
+    local rHip = char:FindFirstChild("RightUpperLeg") or char:FindFirstChild("Right Leg")
+    local rFoot = char:FindFirstChild("RightLowerLeg") or rHip
+
+    local bones = {
+        {head, upperTorso},
+        {upperTorso, lowerTorso},
+        {upperTorso, lShoulder},
+        {lShoulder, lHand},
+        {upperTorso, rShoulder},
+        {rShoulder, rHand},
+        {lowerTorso, lHip},
+        {lHip, lFoot},
+        {lowerTorso, rHip},
+        {rHip, rFoot},
+        {lHip, rHip},
+        {lShoulder, rShoulder}
+    }
+
+    for i, pair in ipairs(bones) do
+        local line = esp.Lines[i]
+        local pA, pB = pair[1], pair[2]
+        if pA and pB and pA:IsA("BasePart") and pB:IsA("BasePart") then
+            local sA, onA = Camera:WorldToViewportPoint(pA.Position)
+            local sB, onB = Camera:WorldToViewportPoint(pB.Position)
+            if (onA or onB) and sA.Z > 0 and sB.Z > 0 then
+                DrawLine(line, Vector2.new(sA.X, sA.Y), Vector2.new(sB.X, sB.Y), color)
+            else
+                line.Visible = false
+            end
+        else
+            line.Visible = false
+        end
+    end
 end
 
 local function RemoveESP(player)
@@ -317,6 +421,9 @@ local function RemoveESP(player)
         ESPCache[player].Box:Destroy()
         ESPCache[player].Name:Destroy()
         ESPCache[player].Dist:Destroy()
+        for _, line in ipairs(ESPCache[player].Lines) do
+            line:Destroy()
+        end
         if ESPCache[player].Highlight then
             ESPCache[player].Highlight:Destroy()
         end
@@ -379,7 +486,8 @@ local function GetTargetPart(char, partName)
         return char:FindFirstChild("Head")
     elseif partName == "Torso" then
         return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart")
-    elseif partName == "LeftArm" then
+    elseif partName == "LeftArm
+then
         return char:FindFirstChild("LeftUpperArm") or char:FindFirstChild("Left Arm") or char:FindFirstChild("LeftLowerArm")
     elseif partName == "RightArm" then
         return char:FindFirstChild("RightUpperArm") or char:FindFirstChild("Right Arm") or char:FindFirstChild("RightLowerArm")
@@ -399,52 +507,60 @@ local function UpdateESP()
         local char = player.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local visible = false
+        local color = Color3.fromRGB(255, 70, 70)
 
-        if Config.ESP and char and hum and hum.Health > 0 and not IsSameTeam(player) then
+        if char and hum and hum.Health > 0 and not IsSameTeam(player) then
             local ok, cf, size = pcall(function()
                 return char:GetBoundingBox()
             end)
 
             if ok and cf and size then
-                local topPos = cf.Position + Vector3.new(0, size.Y / 2, 0)
-                local bottomPos = cf.Position - Vector3.new(0, size.Y / 2, 0)
+                local dist = (Camera.CFrame.Position - cf.Position).Magnitude
+                if dist < 40 then
+                    color = Color3.fromRGB(255, 180, 50)
+                end
 
-                local topScreen, topOn = Camera:WorldToViewportPoint(topPos)
-                local bottomScreen, bottomOn = Camera:WorldToViewportPoint(bottomPos)
+                if Config.ESP then
+                    local topPos = cf.Position + Vector3.new(0, size.Y / 2, 0)
+                    local bottomPos = cf.Position - Vector3.new(0, size.Y / 2, 0)
 
-                if (topOn or bottomOn) and topScreen.Z > 0 and bottomScreen.Z > 0 then
-                    local height = math.abs(bottomScreen.Y - topScreen.Y)
-                    local width = math.max(10, height * 0.55)
+                    local topScreen, topOn = Camera:WorldToViewportPoint(topPos)
+                    local bottomScreen, bottomOn = Camera:WorldToViewportPoint(bottomPos)
 
-                    local centerX = (topScreen.X + bottomScreen.X) / 2
-                    local x = centerX - width / 2
-                    local y = math.min(topScreen.Y, bottomScreen.Y)
+                    if (topOn or bottomOn) and topScreen.Z > 0 and bottomScreen.Z > 0 then
+                        local height = math.abs(bottomScreen.Y - topScreen.Y)
+                        local width = math.max(10, height * 0.55)
+                        local centerX = (topScreen.X + bottomScreen.X) / 2
+                        local x = centerX - width / 2
+                        local y = math.min(topScreen.Y, bottomScreen.Y)
 
-                    local dist = (Camera.CFrame.Position - cf.Position).Magnitude
+                        esp.Box.Position = UDim2.fromOffset(x, y)
+                        esp.Box.Size = UDim2.fromOffset(width, height)
+                        esp.Box.Visible = true
+                        esp.Stroke.Color = color
 
-                    esp.Box.Position = UDim2.fromOffset(x, y)
-                    esp.Box.Size = UDim2.fromOffset(width, height)
-                    esp.Box.Visible = true
+                        esp.Name.Text = player.Name
+                        esp.Name.Position = UDim2.fromOffset(centerX - 100, y - 16)
+                        esp.Name.Size = UDim2.fromOffset(200, 14)
+                        esp.Name.Visible = true
 
-                    local color = Color3.fromRGB(255, 70, 70)
-                    if dist < 40 then
-                        color = Color3.fromRGB(255, 180, 50)
+                        esp.Dist.Text = string.format("[%dm]", math.floor(dist))
+                        esp.Dist.Position = UDim2.fromOffset(centerX - 100, y + height + 1)
+                        esp.Dist.Size = UDim2.fromOffset(200, 14)
+                        esp.Dist.Visible = true
+
+                        visible = true
                     end
-                    esp.Stroke.Color = color
+                end
 
-                    esp.Name.Text = player.Name
-                    esp.Name.Position = UDim2.fromOffset(centerX - 100, y - 16)
-                    esp.Name.Size = UDim2.fromOffset(200, 14)
-                    esp.Name.Visible = true
-
-                    esp.Dist.Text = string.format("[%dm]", math.floor(dist))
-                    esp.Dist.Position = UDim2.fromOffset(centerX - 100, y + height + 1)
-                    esp.Dist.Size = UDim2.fromOffset(200, 14)
-                    esp.Dist.Visible = true
-
-                    visible = true
+                if Config.SkeletonESP then
+                    UpdateSkeleton(char, esp, color)
+                else
+                    HideSkeleton(esp)
                 end
             end
+        else
+            HideSkeleton(esp)
         end
 
         if not visible then
@@ -521,20 +637,34 @@ local function GetClosestPlayerInFOV()
     return closestPlayer, closestPart
 end
 
+local function ApplySnapToTarget(strength)
+    local _, targetPart = GetClosestPlayerInFOV()
+    if not targetPart then return end
+
+    local camPos = Camera.CFrame.Position
+    local targetCFrame = CFrame.lookAt(camPos, targetPart.Position)
+    Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, math.clamp(strength, 0, 1))
+end
+
 -- ==========================================
--- 8. LOOP PRINCIPAL (PRIORIDADE MÁXIMA NA CÂMERA)
+-- 8. LOOP PRINCIPAL
 -- ==========================================
 RunService:BindToRenderStep("PasseioPanelESP", Enum.RenderPriority.Camera.Value + 1, function()
     UpdateESP()
 end)
 
-RunService:BindToRenderStep("PasseioAimbotAggressive", Enum.RenderPriority.Last.Value, function()
-    if not Config.Aimbot then return end
+RunService:BindToRenderStep("PasseioAimbot", Enum.RenderPriority.Camera.Value + 2, function()
+    if not Config.Aimbot or Config.SnapOnShot then return end
 
-    local shouldAim = Config.AutoPull or AimHolding
+    local shouldAim
+    if Config.FireOnly then
+        shouldAim = FiringHolding or MobileHolding
+    else
+        shouldAim = Config.AutoPull or AimHolding or FiringHolding or MobileHolding
+    end
     if not shouldAim then return end
 
-    local targetPlayer, targetPart = GetClosestPlayerInFOV()
+    local _, targetPart = GetClosestPlayerInFOV()
     if targetPart then
         local camPos = Camera.CFrame.Position
         local targetCFrame = CFrame.lookAt(camPos, targetPart.Position)
@@ -542,23 +672,34 @@ RunService:BindToRenderStep("PasseioAimbotAggressive", Enum.RenderPriority.Last.
         if Config.Aggressive then
             Camera.CFrame = targetCFrame
         else
-            Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, 0.85)
+            Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, Config.AimLerp)
         end
     end
 end)
 
 -- ==========================================
--- 9. INPUT TECLADO / MOUSE
+-- 9. INPUT TECLADO / MOUSE / TOUCH
 -- ==========================================
 UserInputService.InputBegan:Connect(function(input, processed)
     if processed then return end
-    if input.KeyCode == Config.Keybind or input.UserInputType == Enum.UserInputType.MouseButton2 then
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        FiringHolding = true
+        if Config.Aimbot and Config.SnapOnShot then
+            local now = os.clock()
+            if now - LastSnapTime >= Config.SnapCooldown then
+                LastSnapTime = now
+                ApplySnapToTarget(Config.SnapStrength)
+            end
+        end
+    elseif input.KeyCode == Config.Keybind or input.UserInputType == Enum.UserInputType.MouseButton2 then
         AimHolding = true
     end
 end)
 
 UserInputService.InputEnded:Connect(function(input, processed)
-    if input.KeyCode == Config.Keybind or input.UserInputType == Enum.UserInputType.MouseButton2 then
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        FiringHolding = false
+    elseif input.KeyCode == Config.Keybind or input.UserInputType == Enum.UserInputType.MouseButton2 then
         AimHolding = false
     end
 end)
